@@ -1,0 +1,410 @@
+-- ============================================================
+-- BETRAYALHUB + AUTO BACKSTAB v4.3 (OPTIMIZED & INTEGRATED)
+-- ============================================================
+print("betrayalhub loading...")
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+local HttpService = game:GetService("HttpService")
+
+local lp = Players.LocalPlayer
+
+-- ============================================================
+-- ОШИБКА И ЛОГИРОВАНИЕ
+-- ============================================================
+local function flashError(msg)
+    pcall(function()
+        local gui = lp:FindFirstChild("PlayerGui") or lp:WaitForChild("PlayerGui", 5)
+        if not gui then return end
+        
+        local errorGui = Instance.new("ScreenGui")
+        errorGui.Name = "BetrayalHub_Error"
+        errorGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        errorGui.Parent = gui
+        
+        local frame = Instance.new("Frame")
+        frame.Size = UDim2.new(0, 450, 0, 90)
+        frame.Position = UDim2.new(0.5, -225, 0.5, -45)
+        frame.BackgroundColor3 = Color3.fromRGB(30, 0, 0)
+        frame.BackgroundTransparency = 0.1
+        frame.BorderSizePixel = 2
+        frame.BorderColor3 = Color3.fromRGB(255, 50, 50)
+        frame.Parent = errorGui
+        
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0, 8)
+        corner.Parent = frame
+        
+        local label = Instance.new("TextLabel")
+        label.Size = UDim2.new(1, -20, 1, -20)
+        label.Position = UDim2.new(0, 10, 0, 10)
+        label.Text = "⚠️ BetrayalHub ERROR\n\n" .. tostring(msg):sub(1, 150)
+        label.TextColor3 = Color3.fromRGB(255, 200, 200)
+        label.TextScaled = true
+        label.BackgroundTransparency = 1
+        label.TextWrapped = true
+        label.TextXAlignment = Enum.TextXAlignment.Left
+        label.Font = Enum.Font.GothamBold
+        label.Parent = frame
+        
+        task.delay(10, function()
+            pcall(function() errorGui:Destroy() end)
+        end)
+    end)
+end
+
+-- ============================================================
+-- ЗАГРУЗКА И ИНИЦИАЛИЗАЦИЯ WINDUI
+-- ============================================================
+local fs = {
+    hasFolder = isfolder or function() return false end,
+    makeFolder = makefolder or function() end,
+    write = writefile or function() end,
+    hasFile = isfile or function() return false end,
+    read = readfile or function() end,
+}
+
+local WIND_DIR  = "betrayalhub"
+local WIND_FILE = WIND_DIR .. "/WindUI.lua"
+local WIND_URL  = "https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"
+
+local function loadWindUI()
+    if fs.hasFolder(WIND_DIR) and fs.hasFile(WIND_FILE) then
+        local src = fs.read(WIND_FILE)
+        if src and #src > 100 then
+            local ok, result = pcall(loadstring, src)
+            if ok and result then
+                local ok2, ui = pcall(result)
+                if ok2 and ui then return ui end
+            end
+        end
+    end
+    
+    local success, src = pcall(game.HttpGet, game, WIND_URL)
+    if success and src and #src > 100 then
+        pcall(function()
+            if not fs.hasFolder(WIND_DIR) then fs.makeFolder(WIND_DIR) end
+            fs.write(WIND_FILE, src)
+        end)
+        local ok, result = pcall(loadstring, src)
+        if ok and result then
+            local ok2, ui = pcall(result)
+            if ok2 and ui then return ui end
+        end
+    end
+    return nil
+end
+
+local ui = loadWindUI()
+if not ui then
+    flashError("Failed to load WindUI framework.")
+    return
+end
+
+local win = ui:CreateWindow({
+    Title          = "BetrayalHub",
+    Icon           = "sparkles",
+    Author         = " By Mitsuki & Samuel",
+    Folder         = "betrayalhub",
+    Size           = UDim2.fromOffset(560, 440),
+    Transparent    = false,
+    Theme          = "Crimson",
+    Resizable      = false,
+    SideBarWidth   = 160,
+    HideSearchBar  = true,
+    ScrollBarEnabled = false,
+    KeySystem = {
+        Key = { "RELEASE" },
+        Note = "Join the Discord server for the script key.",
+        URL = "https://discord.gg/H5GdzJA2Nb",
+        SaveKey = true,
+    },
+})
+
+win:SetToggleKey(Enum.KeyCode.L)
+pcall(function() ui:SetFont("rbxasset://fonts/families/GothamSSm.json") end)
+
+pcall(function()
+    win:EditOpenButton({
+        Title          = "BetrayalHub",
+        Icon           = "sparkles",
+        CornerRadius   = UDim.new(0, 16),
+        StrokeThickness = 0,
+        Color = ColorSequence.new(Color3.fromHex("111111"), Color3.fromHex("000000")),
+        OnlyMobile = false,
+        Enabled    = true,
+        Draggable  = true,
+    })
+end)
+
+-- ============================================================
+-- ПЕРЕМЕННЫЕ И НАСТРОЙКИ AUTO BACKSTAB
+-- ============================================================
+local isEnabled = true
+local isAutoStudsEnabled = false
+local isDetectPingEnabled = false
+local moredirectenabled = false
+local moredirectrn = false
+local moredirectend = false
+
+local distcheck = false
+local distcheckstud = 7
+local startdelay = 0.05
+local duration = 0.2
+local behindstuds = 4
+
+local autoStandStuds = 5.5
+local autoRunStuds = 3.4
+
+local isDashstabEnabled = false
+local dsStartDelay = 0.1
+local running = false
+local doitmate = false
+
+local TARGET_ANIMATION_ID = "100725497418533"
+local DASHSTAB_ANIM_ID = "89448354637442"
+
+-- ============================================================
+-- ВКЛАДКИ ИНТЕРФЕЙСА
+-- ============================================================
+local tabBackstab = win:Tab({ Title = "Backstab", Icon = "sword" })
+local tabSettings = win:Tab({ Title = "Settings", Icon = "settings" })
+
+-- Наполнение вкладки Backstab (Управление бэкстабом)
+tabBackstab:Toggle({
+    Title = "Main Toggle",
+    Value = isEnabled,
+    Callback = function(val) isEnabled = val end
+})
+
+tabBackstab:Slider({
+    Title = "Start Delay",
+    Min = 0, Max = 1, Default = startdelay, Increment = 0.01,
+    Callback = function(val) startdelay = val end
+})
+
+tabBackstab:Slider({
+    Title = "Duration",
+    Min = 0.05, Max = 1, Default = duration, Increment = 0.01,
+    Callback = function(val) duration = val end
+})
+
+tabBackstab:Slider({
+    Title = "Behind Studs",
+    Min = 1, Max = 15, Default = behindstuds, Increment = 0.5,
+    Callback = function(val) behindstuds = val end
+})
+
+tabBackstab:Toggle({
+    Title = "More Direct Mode",
+    Value = moredirectenabled,
+    Callback = function(val) moredirectenabled = val end
+})
+
+-- Наполнение вкладки Settings (Дополнительные параметры)
+tabSettings:Toggle({
+    Title = "Distance Check",
+    Value = distcheck,
+    Callback = function(val) distcheck = val end
+})
+
+tabSettings:Slider({
+    Title = "Stud Distance",
+    Min = 1, Max = 50, Default = distcheckstud, Increment = 1,
+    Callback = function(val) distcheckstud = val end
+})
+
+tabSettings:Toggle({
+    Title = "Auto Studs",
+    Value = isAutoStudsEnabled,
+    Callback = function(val) isAutoStudsEnabled = val end
+})
+
+tabSettings:Slider({
+    Title = "Behind Studs (Standing)",
+    Min = 1, Max = 10, Default = autoStandStuds, Increment = 0.5,
+    Callback = function(val) autoStandStuds = val end
+})
+
+tabSettings:Slider({
+    Title = "Behind Studs (Running)",
+    Min = 1, Max = 10, Default = autoRunStuds, Increment = 0.5,
+    Callback = function(val) autoRunStuds = val end
+})
+
+tabSettings:Toggle({
+    Title = "Also Detect Ping",
+    Value = isDetectPingEnabled,
+    Callback = function(val) isDetectPingEnabled = val end
+})
+
+tabSettings:Toggle({
+    Title = "Dashstab Support",
+    Value = isDashstabEnabled,
+    Callback = function(val) isDashstabEnabled = val end
+})
+
+tabSettings:Slider({
+    Title = "DS Start Delay",
+    Min = 0, Max = 1, Default = dsStartDelay, Increment = 0.01,
+    Callback = function(val) dsStartDelay = val end
+})
+
+-- ============================================================
+-- ИГРОВАЯ ЛОГИКА И СЕТЕВЫЕ ХУКИ
+-- ============================================================
+local function getCharacter()
+    return lp.Character or lp.CharacterAdded:Wait()
+end
+
+local function getKillerFolder()
+    local playersFolder = Workspace:FindFirstChild("Players")
+    return playersFolder and playersFolder:FindFirstChild("Killers")
+end
+
+local function getFirstValidKillerModel()
+    local killerFolder = getKillerFolder()
+    if not killerFolder then return nil end
+    for _, inst in ipairs(killerFolder:GetDescendants()) do
+        if inst:IsA("Model") then
+            local hum = inst:FindFirstChildOfClass("Humanoid")
+            local hrp = inst:FindFirstChild("HumanoidRootPart")
+            if hum and hrp and hum.Health > 0 then return inst end
+        end
+    end
+    return nil
+end
+
+local function getPing()
+    local success, val = pcall(function()
+        return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue()
+    end)
+    return (success and val) and val or 20
+end
+
+local function checkDistance(hrp1, hrp2, range)
+    if not hrp1 or not hrp2 then return false end
+    return (hrp1.Position - hrp2.Position).Magnitude <= range
+end
+
+local function getCalculatedStuds(killerModel)
+    if not isAutoStudsEnabled then return behindstuds end
+    local studs = behindstuds
+    if killerModel then
+        local hum = killerModel:FindFirstChildOfClass("Humanoid")
+        local isMoving = hum and hum.MoveDirection.Magnitude > 0.1
+        studs = isMoving and autoRunStuds or autoStandStuds
+    end
+    if isDetectPingEnabled then
+        studs = studs + (getPing() / 1000 * 4)
+    end
+    return studs
+end
+
+local function executeSequence(delayTime)
+    if running then return end
+    running = true
+
+    local character = getCharacter()
+    task.wait(delayTime)
+
+    if not character or not character.Parent then running = false return end
+
+    local speed = character:FindFirstChild("SpeedMultipliers") and character.SpeedMultipliers:FindFirstChild("Sprinting")
+    local oldSpeed = speed and speed.Value or 0
+
+    if moredirectenabled then
+        moredirectrn = true; task.wait(0.01); moredirectrn = false
+    end
+
+    local startTime = os.clock()
+    while os.clock() - startTime < duration do
+        if not character.Parent or not isEnabled then break end
+        if speed then speed.Value = 0 end
+        doitmate = true
+        RunService.Heartbeat:Wait()
+    end
+
+    if speed then speed.Value = oldSpeed end
+    doitmate = false
+
+    if moredirectenabled then
+        moredirectrn = true; task.wait(0.01)
+        moredirectend = true; moredirectrn = false; task.wait(0.01)
+        moredirectend = false
+    end
+
+    running = false
+end
+
+-- Безопасный сетевой хук позиции
+pcall(function()
+    local NetworkModule = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Network"):WaitForChild("Network"))
+    local CharacterReplication = require(ReplicatedStorage:WaitForChild("Systems"):WaitForChild("Player"):WaitForChild("Game"):WaitForChild("CharacterReplication"))
+
+    local oldFireServerConnection
+    oldFireServerConnection = hookfunction(NetworkModule.FireServerConnection, function(self, connectionName, eventType, ...)
+        local args = {...}
+        if connectionName == "UpdateCharacterPosition" and (doitmate or moredirectrn or moredirectend) then
+            local character = lp.Character
+            local hrp = character and character:FindFirstChild("HumanoidRootPart")
+            local killerModel = getFirstValidKillerModel()
+            
+            if hrp and killerModel then
+                local killerHrp = killerModel:FindFirstChild("HumanoidRootPart")
+                if killerHrp then
+                    local calcStuds = getCalculatedStuds(killerModel)
+                    local targetCFrame = killerHrp.CFrame * CFrame.new(0, 0, calcStuds)
+                    local targetDirect = hrp.CFrame * CFrame.new(0, -90000, 0)
+                    local targetDirectEnd = hrp.CFrame * CFrame.new(0, 0, 0)
+
+                    if moredirectrn then
+                        args[1] = CharacterReplication.Serialize(targetDirect, hrp.AssemblyLinearVelocity)
+                    elseif moredirectend then
+                        args[1] = CharacterReplication.Serialize(targetDirectEnd, hrp.AssemblyLinearVelocity)
+                    elseif doitmate then
+                        args[1] = CharacterReplication.Serialize(targetCFrame, hrp.AssemblyLinearVelocity)
+                    end
+                end
+            end
+        end
+        return oldFireServerConnection(self, connectionName, eventType, unpack(args))
+    end)
+end)
+
+-- Отслеживание анимаций персонажа
+local function hookCharacter(character)
+    local humanoid = character:WaitForChild("Humanoid", 5)
+    if not humanoid then return end
+    local animator = humanoid:WaitForChild("Animator", 5)
+    if not animator then return end
+
+    animator.AnimationPlayed:Connect(function(track)
+        if not isEnabled or not track or not track.Animation then return end
+        
+        local killer = getFirstValidKillerModel()
+        if not killer then return end
+
+        local killerHrp = killer:FindFirstChild("HumanoidRootPart")
+        local hrp = character:FindFirstChild("HumanoidRootPart")
+
+        if distcheck and not checkDistance(hrp, killerHrp, distcheckstud) then
+            return
+        end
+
+        local animId = tostring(track.Animation.AnimationId)
+        if string.find(animId, TARGET_ANIMATION_ID) then
+            task.spawn(function() executeSequence(startdelay) end)
+        elseif isDashstabEnabled and string.find(animId, DASHSTAB_ANIM_ID) then
+            task.spawn(function() executeSequence(dsStartDelay) end)
+        end
+    end)
+end
+
+if lp.Character then hookCharacter(lp.Character) end
+lp.CharacterAdded:Connect(hookCharacter)
+
+print("[betrayalhub] Successfully loaded with integrated Backstab features!")
