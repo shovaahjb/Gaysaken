@@ -1,0 +1,452 @@
+--[[
+    Auto Backstab v5.2 (Forsaken Edition)
+    Специально адаптировано:
+    - Поиск убийцы как в старом коде: сначала workspace.Players.Killers, затем fallback.
+    - Телепортация срабатывает ТОЛЬКО если игрок играет за персонажа "Two Time".
+    - Исправлен RunService.PreRender -> Heartbeat.
+    - Сохранены все остальные функции.
+]]
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Stats = game:GetService("Stats")
+local CollectionService = game:GetService("CollectionService")
+
+local lp = Players.LocalPlayer
+local version = "5.2"
+
+-- ================= КОНФИГУРАЦИЯ =================
+local Config = {
+    Enabled = true,
+    StartDelay = 0.05,
+    Duration = 0.2,
+    BehindStuds = 4,
+    MoreDirect = false,
+    DistanceCheck = false,
+    MaxDistance = 7,
+    AutoStuds = false,
+    StandStuds = 5.5,
+    RunStuds = 3.4,
+    DetectPing = false,
+    Dashstab = false,
+    DashstabDelay = 0.1,
+    OnlyTwoTime = true,          -- Работать только за Two Time
+    RequiredCharacterName = "Two Time"
+}
+
+local TARGET_ANIMATION_ID = "100725497418533"
+local DASHSTAB_ANIM_ID = "89448354637442"
+
+-- ================= СОСТОЯНИЕ =================
+local State = {
+    Running = false,
+    DoTeleport = false,
+    MoreDirectActive = false,
+    MoreDirectEnd = false,
+    Speed = nil,
+    OldSpeed = 0,
+}
+
+-- ================= UI (FLUENT) =================
+local Fluent = loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
+local Window = Fluent:CreateWindow({
+    Title = "Auto Backstab",
+    SubTitle = "v" .. version .. " | Forsaken",
+    TabWidth = 180,
+    Size = UDim2.fromOffset(620, 520),
+    Acrylic = true,
+    Theme = "Dark",
+    MinimizeKey = Enum.KeyCode.P
+})
+
+local Tabs = {
+    Main = Window:AddTab({ Title = "Основное", Icon = "swords" }),
+    Settings = Window:AddTab({ Title = "Настройки", Icon = "settings" }),
+    Info = Window:AddTab({ Title = "Инфо", Icon = "info" })
+}
+Window:SelectTab(1)
+
+-- Вкладка "Основное"
+Tabs.Main:AddSection("Основные параметры")
+Tabs.Main:AddToggle("MainToggle", {
+    Title = "Включить скрипт",
+    Default = Config.Enabled,
+    Callback = function(v) Config.Enabled = v; if not v then State.Running = false end end
+})
+Tabs.Main:AddSlider("StartDelay", {
+    Title = "Задержка старта",
+    Default = Config.StartDelay, Min = 0, Max = 1, Rounding = 2,
+    Callback = function(v) Config.StartDelay = v end
+})
+Tabs.Main:AddSlider("Duration", {
+    Title = "Длительность",
+    Default = Config.Duration, Min = 0.05, Max = 1, Rounding = 2,
+    Callback = function(v) Config.Duration = v end
+})
+Tabs.Main:AddSlider("BehindStuds", {
+    Title = "Дистанция за спиной",
+    Default = Config.BehindStuds, Min = 1, Max = 15, Rounding = 1,
+    Callback = function(v) Config.BehindStuds = v end
+})
+Tabs.Main:AddToggle("MoreDirect", {
+    Title = "More Direct",
+    Default = Config.MoreDirect,
+    Callback = function(v) Config.MoreDirect = v end
+})
+
+-- Вкладка "Настройки"
+Tabs.Settings:AddSection("Дистанция")
+Tabs.Settings:AddToggle("DistCheck", {
+    Title = "Проверка дистанции",
+    Default = Config.DistanceCheck,
+    Callback = function(v) Config.DistanceCheck = v end
+})
+Tabs.Settings:AddSlider("DistStuds", {
+    Title = "Макс. дистанция",
+    Default = Config.MaxDistance, Min = 1, Max = 50, Rounding = 1,
+    Callback = function(v) Config.MaxDistance = v end
+})
+Tabs.Settings:AddSection("Авто-дистанция")
+Tabs.Settings:AddToggle("AutoStuds", {
+    Title = "Авто-дистанция",
+    Default = Config.AutoStuds,
+    Callback = function(v) Config.AutoStuds = v end
+})
+Tabs.Settings:AddSlider("StandStuds", {
+    Title = "Дистанция (стоит)",
+    Default = Config.StandStuds, Min = 1, Max = 10, Rounding = 1,
+    Callback = function(v) Config.StandStuds = v end
+})
+Tabs.Settings:AddSlider("RunStuds", {
+    Title = "Дистанция (бежит)",
+    Default = Config.RunStuds, Min = 1, Max = 10, Rounding = 1,
+    Callback = function(v) Config.RunStuds = v end
+})
+Tabs.Settings:AddSection("Компенсация")
+Tabs.Settings:AddToggle("DetectPing", {
+    Title = "Компенсация пинга",
+    Default = Config.DetectPing,
+    Callback = function(v) Config.DetectPing = v end
+})
+Tabs.Settings:AddToggle("Dashstab", {
+    Title = "Поддержка Dashstab",
+    Default = Config.Dashstab,
+    Callback = function(v) Config.Dashstab = v end
+})
+Tabs.Settings:AddSlider("DashstabDelay", {
+    Title = "Задержка Dashstab",
+    Default = Config.DashstabDelay, Min = 0, Max = 1, Rounding = 2,
+    Callback = function(v) Config.DashstabDelay = v end
+})
+
+-- Вкладка "Инфо"
+local StatusLabel = Tabs.Info:AddLabel("Скрипт: Выключен", Color3.fromRGB(255,100,100))
+local PingLabel = Tabs.Info:AddLabel("Пинг: --", Color3.fromRGB(255,255,255))
+Tabs.Info:AddButton({
+    Title = "Сбросить настройки",
+    Callback = function()
+        Fluent:Notify({ Title = "Сброс", Content = "Перезапустите скрипт для сброса", Duration = 3 })
+    end
+})
+
+task.spawn(function()
+    while true do
+        StatusLabel:SetText("Скрипт: " .. (Config.Enabled and "Включен" or "Выключен"))
+        StatusLabel:SetTextColor(Config.Enabled and Color3.fromRGB(100,255,100) or Color3.fromRGB(255,100,100))
+        local ping = getPing()
+        PingLabel:SetText("Пинг: " .. ping .. " мс")
+        PingLabel:SetTextColor(ping > 100 and Color3.fromRGB(255,150,50) or Color3.fromRGB(255,255,255))
+        task.wait(1)
+    end
+end)
+
+Fluent:Notify({ Title = "Загружено", Content = "Auto Backstab для Forsaken готов", Duration = 5 })
+
+-- ================= ИГРОВАЯ ЛОГИКА =================
+
+local function getCharacter()
+    return lp.Character or lp.CharacterAdded:Wait()
+end
+
+-- Поиск убийцы: сначала как в старом коде (workspace.Players.Killers), затем fallback
+local function findKillerModel()
+    -- 1) Старый метод: workspace.Players.Killers
+    local playersFolder = workspace:FindFirstChild("Players")
+    if playersFolder then
+        local killersFolder = playersFolder:FindFirstChild("Killers")
+        if killersFolder then
+            for _, inst in ipairs(killersFolder:GetDescendants()) do
+                if inst:IsA("Model") then
+                    local hum = inst:FindFirstChildOfClass("Humanoid")
+                    local hrp = inst:FindFirstChild("HumanoidRootPart")
+                    if hum and hrp and hum.Health > 0 then
+                        return inst
+                    end
+                end
+            end
+        end
+    end
+
+    -- 2) Fallback: поиск среди игроков с другой командой
+    local localTeam = lp.Team
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= lp and player.Character then
+            local char = player.Character
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            local hrp = char:FindFirstChild("HumanoidRootPart")
+            if hum and hrp and hum.Health > 0 then
+                if (localTeam and player.Team ~= localTeam) or (not localTeam and player.Team) then
+                    return char
+                end
+            end
+        end
+    end
+
+    -- 3) Fallback: типичные папки
+    local folders = {
+        workspace:FindFirstChild("Killers"),
+        workspace:FindFirstChild("Monsters"),
+        workspace:FindFirstChild("Enemies"),
+        workspace:FindFirstChild("Bosses"),
+    }
+    for _, folder in ipairs(folders) do
+        if folder then
+            for _, inst in ipairs(folder:GetDescendants()) do
+                if inst:IsA("Model") then
+                    local hum = inst:FindFirstChildOfClass("Humanoid")
+                    local hrp = inst:FindFirstChild("HumanoidRootPart")
+                    if hum and hrp and hum.Health > 0 then
+                        return inst
+                    end
+                end
+            end
+        end
+    end
+
+    -- 4) Fallback: по тегу Killer
+    for _, tagged in ipairs(CollectionService:GetTagged("Killer")) do
+        if tagged:IsA("Model") then
+            local hum = tagged:FindFirstChildOfClass("Humanoid")
+            local hrp = tagged:FindFirstChild("HumanoidRootPart")
+            if hum and hrp and hum.Health > 0 then
+                return tagged
+            end
+        end
+    end
+
+    -- 5) Fallback: по имени модели
+    for _, model in ipairs(workspace:GetDescendants()) do
+        if model:IsA("Model") and model ~= lp.Character then
+            local hum = model:FindFirstChildOfClass("Humanoid")
+            local hrp = model:FindFirstChild("HumanoidRootPart")
+            if hum and hrp and hum.Health > 0 then
+                local name = string.lower(model.Name)
+                if name:find("killer") or name:find("monster") or name:find("boss") or name:find("enemy") then
+                    return model
+                end
+            end
+        end
+    end
+
+    return nil
+end
+
+local function getPing()
+    local success, val = pcall(function()
+        return Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
+    end)
+    return (success and val) and val or 20
+end
+
+local function checkDistance(hrp1, hrp2, range)
+    if not hrp1 or not hrp2 then return false end
+    return (hrp1.Position - hrp2.Position).Magnitude <= range
+end
+
+local function getCalculatedStuds(killerModel)
+    local studs = Config.BehindStuds
+    if Config.AutoStuds and killerModel then
+        local hum = killerModel:FindFirstChildOfClass("Humanoid")
+        local isMoving = hum and hum.MoveDirection.Magnitude > 0.1
+        studs = isMoving and Config.RunStuds or Config.StandStuds
+    end
+    if Config.DetectPing then
+        studs += (getPing() / 1000 * 4)
+    end
+    return studs
+end
+
+-- Проверка, играем ли мы за Two Time
+local function isTwoTime(character)
+    if not Config.OnlyTwoTime then return true end
+    if not character then return false end
+    local name = character.Name or ""
+    return string.lower(name) == string.lower(Config.RequiredCharacterName)
+end
+
+-- Обновление ссылки на скорость
+local function updateSpeedReference(character)
+    local speedFolder = character:FindFirstChild("SpeedMultipliers")
+    State.Speed = speedFolder and speedFolder:FindFirstChild("Sprinting")
+end
+
+-- Основная последовательность телепортации
+local function executeSequence(delayTime)
+    if State.Running or not Config.Enabled then return end
+    State.Running = true
+
+    local character = getCharacter()
+    task.wait(delayTime)
+
+    -- Проверяем персонажа (Two Time)
+    if not character or not character.Parent or not Config.Enabled or not isTwoTime(character) then
+        State.Running = false
+        return
+    end
+
+    updateSpeedReference(character)
+    local oldSpeed = State.Speed and State.Speed.Value or 0
+
+    -- More Direct: телепорт под карту на мгновение
+    if Config.MoreDirect then
+        State.MoreDirectActive = true
+        task.wait(0.01)
+        State.MoreDirectActive = false
+    end
+
+    local startTime = os.clock()
+    while os.clock() - startTime < Config.Duration do
+        if not character.Parent or not Config.Enabled then break end
+        if State.Speed then State.Speed.Value = 0 end
+        State.DoTeleport = true
+        RunService.Heartbeat:Wait()
+    end
+
+    if State.Speed then State.Speed.Value = oldSpeed end
+    State.DoTeleport = false
+
+    -- Завершение More Direct
+    if Config.MoreDirect then
+        State.MoreDirectActive = true
+        task.wait(0.01)
+        State.MoreDirectEnd = true
+        State.MoreDirectActive = false
+        task.wait(0.01)
+        State.MoreDirectEnd = false
+    end
+
+    State.Running = false
+end
+
+-- ================= ХУК СЕТИ (адаптивный) =================
+local NetworkModule = nil
+local CharacterReplication = nil
+
+local function tryRequire(base, parts)
+    local obj = base
+    for _, part in ipairs(parts) do
+        obj = obj:FindFirstChild(part)
+        if not obj then return nil end
+    end
+    return require(obj)
+end
+
+-- Пытаемся загрузить Network
+for _, base in ipairs({ ReplicatedStorage, game:GetService("ServerScriptService") }) do
+    for _, parts in ipairs({
+        { "Modules", "Network", "Network" },
+        { "Modules", "Network" },
+        { "Network" },
+    }) do
+        local mod = tryRequire(base, parts)
+        if mod and type(mod) == "table" and mod.FireServerConnection then
+            NetworkModule = mod
+            break
+        end
+    end
+    if NetworkModule then break end
+end
+
+-- Пытаемся загрузить CharacterReplication
+if NetworkModule then
+    for _, base in ipairs({ ReplicatedStorage, game:GetService("ServerScriptService") }) do
+        for _, parts in ipairs({
+            { "Systems", "Player", "Game", "CharacterReplication" },
+            { "CharacterReplication" },
+            { "Systems", "CharacterReplication" },
+        }) do
+            local mod = tryRequire(base, parts)
+            if mod then
+                CharacterReplication = mod
+                break
+            end
+        end
+        if CharacterReplication then break end
+    end
+end
+
+if NetworkModule and NetworkModule.FireServerConnection and CharacterReplication then
+    local oldFireServerConnection
+    oldFireServerConnection = hookfunction(NetworkModule.FireServerConnection, function(self, connectionName, eventType, ...)
+        local args = {...}
+        if connectionName == "UpdateCharacterPosition" and (State.DoTeleport or State.MoreDirectActive or State.MoreDirectEnd) then
+            local character = lp.Character
+            local hrp = character and character:FindFirstChild("HumanoidRootPart")
+            local killerModel = findKillerModel()
+            if hrp and killerModel and isTwoTime(character) then
+                local killerHrp = killerModel:FindFirstChild("HumanoidRootPart")
+                if killerHrp then
+                    local calcStuds = getCalculatedStuds(killerModel)
+                    local targetCFrame = killerHrp.CFrame * CFrame.new(0, 0, calcStuds)
+                    local targetDirect = hrp.CFrame * CFrame.new(0, -90000, 0)
+                    local targetDirectEnd = hrp.CFrame
+
+                    if State.MoreDirectActive then
+                        args[1] = CharacterReplication.Serialize(targetDirect, hrp.AssemblyLinearVelocity)
+                    elseif State.MoreDirectEnd then
+                        args[1] = CharacterReplication.Serialize(targetDirectEnd, hrp.AssemblyLinearVelocity)
+                    elseif State.DoTeleport then
+                        args[1] = CharacterReplication.Serialize(targetCFrame, hrp.AssemblyLinearVelocity)
+                    end
+                end
+            end
+        end
+        return oldFireServerConnection(self, connectionName, eventType, unpack(args))
+    end)
+else
+    warn("Не удалось найти необходимые модули. Скрипт может работать некорректно.")
+end
+
+-- ================= ОТСЛЕЖИВАНИЕ АНИМАЦИЙ =================
+local function hookCharacter(character)
+    local humanoid = character:WaitForChild("Humanoid", 5)
+    if not humanoid then return end
+    local animator = humanoid:WaitForChild("Animator", 5)
+    if not animator then return end
+
+    animator.AnimationPlayed:Connect(function(track)
+        if not Config.Enabled or not track or not track.Animation then return end
+        -- Проверяем, играем ли за Two Time
+        if not isTwoTime(character) then return end
+
+        local killer = findKillerModel()
+        if not killer then return end
+
+        local killerHrp = killer:FindFirstChild("HumanoidRootPart")
+        local hrp = character:FindFirstChild("HumanoidRootPart")
+        if Config.DistanceCheck and not checkDistance(hrp, killerHrp, Config.MaxDistance) then
+            return
+        end
+
+        local animId = tostring(track.Animation.AnimationId)
+        if string.find(animId, TARGET_ANIMATION_ID) then
+            task.spawn(function() executeSequence(Config.StartDelay) end)
+        elseif Config.Dashstab and string.find(animId, DASHSTAB_ANIM_ID) then
+            task.spawn(function() executeSequence(Config.DashstabDelay) end)
+        end
+    end)
+end
+
+if lp.Character then hookCharacter(lp.Character) end
+lp.CharacterAdded:Connect(hookCharacter)
