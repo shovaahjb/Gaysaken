@@ -1,0 +1,328 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local version = "4.2"
+local lp = Players.LocalPlayer
+
+-- ==========================================
+-- КОНФИГУРАЦИЯ
+-- ==========================================
+local isEnabled = true
+local isAutoStudsEnabled = false
+local isDetectPingEnabled = false
+local moredirectenabled = false
+
+local distcheck = false
+local distcheckstud = 7
+local startdelay = 0.05
+local duration = 0.2
+local behindstuds = 4
+
+local autoStandStuds = 5.5
+local autoRunStuds = 3.4
+
+local isDashstabEnabled = false
+local dsStartDelay = 0.1
+
+-- Переменные состояния
+local running = false
+local doitmate = false
+local moredirectrn = false
+local moredirectend = false
+
+local TARGET_ANIMATION_ID = "100725497418533"
+local DASHSTAB_ANIM_ID = "89448354637442"
+
+-- ==========================================
+-- ИНТЕГРАЦИЯ FLUENT UI
+-- ==========================================
+local Fluent = loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
+
+local Window = Fluent:CreateWindow({
+    Title = "Auto Backstab",
+    SubTitle = "v" .. version,
+    TabWidth = 160,
+    Size = UDim2.fromOffset(580, 460),
+    Acrylic = true, -- Эффект размытия фона
+    Theme = "Dark",
+    MinimizeKey = Enum.KeyCode.P -- Кнопка для скрытия/показа GUI
+})
+
+-- Создаем вкладки
+local Tabs = {
+    Main = Window:AddTab({ Title = "Main", Icon = "swords" }),
+    Settings = Window:AddTab({ Title = "Settings", Icon = "settings" })
+}
+
+Window:SelectTab(1)
+
+-- Наполнение вкладки Main
+Tabs.Main:AddToggle("ToggleMain", {
+    Title = "Main Toggle",
+    Default = isEnabled,
+    Callback = function(Value) isEnabled = Value end
+})
+
+Tabs.Main:AddSlider("StartDelay", {
+    Title = "Start Delay",
+    Description = "Задержка перед телепортацией",
+    Default = startdelay,
+    Min = 0,
+    Max = 1,
+    Rounding = 2,
+    Callback = function(Value) startdelay = Value end
+})
+
+Tabs.Main:AddSlider("Duration", {
+    Title = "Duration",
+    Description = "Длительность удержания",
+    Default = duration,
+    Min = 0.05,
+    Max = 1,
+    Rounding = 2,
+    Callback = function(Value) duration = Value end
+})
+
+Tabs.Main:AddSlider("BehindStuds", {
+    Title = "Behind Studs",
+    Description = "Дистанция телепорта за спину",
+    Default = behindstuds,
+    Min = 1,
+    Max = 15,
+    Rounding = 1,
+    Callback = function(Value) behindstuds = Value end
+})
+
+Tabs.Main:AddToggle("MoreDirect", {
+    Title = "More Direct",
+    Default = moredirectenabled,
+    Callback = function(Value) moredirectenabled = Value end
+})
+
+-- Наполнение вкладки Settings
+local DistToggle = Tabs.Settings:AddToggle("DistCheck", {
+    Title = "Distance Check",
+    Default = distcheck,
+    Callback = function(Value) distcheck = Value end
+})
+
+Tabs.Settings:AddSlider("DistStuds", {
+    Title = "Max Distance",
+    Default = distcheckstud,
+    Min = 1,
+    Max = 50,
+    Rounding = 1,
+    Callback = function(Value) distcheckstud = Value end
+})
+
+Tabs.Settings:AddToggle("AutoStuds", {
+    Title = "Auto Studs",
+    Default = isAutoStudsEnabled,
+    Callback = function(Value) isAutoStudsEnabled = Value end
+})
+
+Tabs.Settings:AddSlider("StandStuds", {
+    Title = "Behind (Standing)",
+    Default = autoStandStuds,
+    Min = 1,
+    Max = 10,
+    Rounding = 1,
+    Callback = function(Value) autoStandStuds = Value end
+})
+
+Tabs.Settings:AddSlider("RunStuds", {
+    Title = "Behind (Running)",
+    Default = autoRunStuds,
+    Min = 1,
+    Max = 10,
+    Rounding = 1,
+    Callback = function(Value) autoRunStuds = Value end
+})
+
+Tabs.Settings:AddToggle("DetectPing", {
+    Title = "Detect Ping Compensation",
+    Default = isDetectPingEnabled,
+    Callback = function(Value) isDetectPingEnabled = Value end
+})
+
+Tabs.Settings:AddToggle("Dashstab", {
+    Title = "Dashstab Support",
+    Default = isDashstabEnabled,
+    Callback = function(Value) isDashstabEnabled = Value end
+})
+
+Tabs.Settings:AddSlider("DashstabDelay", {
+    Title = "Dashstab Delay",
+    Default = dsStartDelay,
+    Min = 0,
+    Max = 1,
+    Rounding = 2,
+    Callback = function(Value) dsStartDelay = Value end
+})
+
+Fluent:Notify({
+    Title = "Успешно загружено",
+    Content = "Нажмите P чтобы скрыть/открыть меню.",
+    Duration = 5
+})
+
+-- ==========================================
+-- ИГРОВАЯ ЛОГИКА
+-- ==========================================
+
+local function getCharacter()
+    return lp.Character or lp.CharacterAdded:Wait()
+end
+
+local function getKillerFolder()
+    local playersFolder = workspace:FindFirstChild("Players")
+    return playersFolder and playersFolder:FindFirstChild("Killers")
+end
+
+local function getFirstValidKillerModel()
+    local killerFolder = getKillerFolder()
+    if not killerFolder then return nil end
+    for _, inst in ipairs(killerFolder:GetDescendants()) do
+        if inst:IsA("Model") then
+            local hum = inst:FindFirstChildOfClass("Humanoid")
+            local hrp = inst:FindFirstChild("HumanoidRootPart")
+            if hum and hrp and hum.Health > 0 then return inst end
+        end
+    end
+    return nil
+end
+
+local function getPing()
+    local success, val = pcall(function()
+        return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue()
+    end)
+    return (success and val) and val or 20
+end
+
+local function checkDistance(hrp1, hrp2, range)
+    if not hrp1 or not hrp2 then return false end
+    return (hrp1.Position - hrp2.Position).Magnitude <= range
+end
+
+local function getCalculatedStuds(killerModel)
+    if not isAutoStudsEnabled then return behindstuds end
+    
+    local studs = behindstuds
+    if killerModel then
+        local hum = killerModel:FindFirstChildOfClass("Humanoid")
+        local isMoving = hum and hum.MoveDirection.Magnitude > 0.1
+        studs = isMoving and autoRunStuds or autoStandStuds
+    end
+    
+    if isDetectPingEnabled then
+        local ping = getPing()
+        studs = studs + (ping / 1000 * 4)
+    end
+    return studs
+end
+
+local function executeSequence(delayTime)
+    if running then return end
+    running = true
+
+    local character = getCharacter()
+    task.wait(delayTime)
+
+    if not character or not character.Parent then running = false return end
+
+    local speed = character:FindFirstChild("SpeedMultipliers") and character.SpeedMultipliers:FindFirstChild("Sprinting")
+    local oldSpeed = speed and speed.Value or 0
+
+    if moredirectenabled then
+        moredirectrn = true; task.wait(0.01); moredirectrn = false
+    end
+
+    local startTime = os.clock()
+    -- Исправлен баг: Использован Heartbeat вместо PreRender для стабильности
+    while os.clock() - startTime < duration do
+        if not character.Parent or not isEnabled then break end
+        if speed then speed.Value = 0 end
+        doitmate = true
+        RunService.Heartbeat:Wait()
+    end
+
+    if speed then speed.Value = oldSpeed end
+    doitmate = false
+
+    if moredirectenabled then
+        moredirectrn = true; task.wait(0.01)
+        moredirectend = true; moredirectrn = false; task.wait(0.01)
+        moredirectend = false
+    end
+
+    running = false
+end
+
+-- ==========================================
+-- ХУК СЕТИ И ОТСЛЕЖИВАНИЕ
+-- ==========================================
+local NetworkModule = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Network"):WaitForChild("Network"))
+local CharacterReplication = require(ReplicatedStorage:WaitForChild("Systems"):WaitForChild("Player"):WaitForChild("Game"):WaitForChild("CharacterReplication"))
+
+local oldFireServerConnection
+oldFireServerConnection = hookfunction(NetworkModule.FireServerConnection, function(self, connectionName, eventType, ...)
+    local args = {...}
+    
+    if connectionName == "UpdateCharacterPosition" and (doitmate or moredirectrn or moredirectend) then
+        local character = lp.Character
+        local hrp = character and character:FindFirstChild("HumanoidRootPart")
+        local killerModel = getFirstValidKillerModel()
+        
+        if hrp and killerModel then
+            local killerHrp = killerModel:FindFirstChild("HumanoidRootPart")
+            if killerHrp then
+                local calcStuds = getCalculatedStuds(killerModel)
+                local targetCFrame = killerHrp.CFrame * CFrame.new(0, 0, calcStuds)
+                local targetDirect = hrp.CFrame * CFrame.new(0, -90000, 0)
+                local targetDirectEnd = hrp.CFrame * CFrame.new(0, 0, 0)
+
+                if moredirectrn then
+                    args[1] = CharacterReplication.Serialize(targetDirect, hrp.AssemblyLinearVelocity)
+                elseif moredirectend then
+                    args[1] = CharacterReplication.Serialize(targetDirectEnd, hrp.AssemblyLinearVelocity)
+                elseif doitmate then
+                    args[1] = CharacterReplication.Serialize(targetCFrame, hrp.AssemblyLinearVelocity)
+                end
+            end
+        end
+    end
+    
+    return oldFireServerConnection(self, connectionName, eventType, unpack(args))
+end)
+
+local function hookCharacter(character)
+    local humanoid = character:WaitForChild("Humanoid", 5)
+    if not humanoid then return end
+    local animator = humanoid:WaitForChild("Animator", 5)
+    if not animator then return end
+
+    animator.AnimationPlayed:Connect(function(track)
+        if not isEnabled or not track or not track.Animation then return end
+        
+        local killer = getFirstValidKillerModel()
+        if not killer then return end
+
+        local killerHrp = killer:FindFirstChild("HumanoidRootPart")
+        local hrp = character:FindFirstChild("HumanoidRootPart")
+
+        if distcheck and not checkDistance(hrp, killerHrp, distcheckstud) then
+            return
+        end
+
+        local animId = tostring(track.Animation.AnimationId)
+        if string.find(animId, TARGET_ANIMATION_ID) then
+            task.spawn(function() executeSequence(startdelay) end)
+        elseif isDashstabEnabled and string.find(animId, DASHSTAB_ANIM_ID) then
+            task.spawn(function() executeSequence(dsStartDelay) end)
+        end
+    end)
+end
+
+if lp.Character then hookCharacter(lp.Character) end
+lp.CharacterAdded:Connect(hookCharacter)
